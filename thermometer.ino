@@ -1,30 +1,33 @@
 #include <dht.h>
 #include <LiquidCrystal.h>
 
+//lcd pins
 #define RS A0
 #define EN A1
 #define D4 5
 #define D5 4
 #define D6 3
 #define D7 2
+
 #define DHT11 7
-#define FAN 11
+#define FAN 13
+
+//rgb led pins
 #define RED 11
 #define GREEN 10
 #define BLUE 9
-#define POW_BTN 0
-#define FAN_BTN 0
+
+#define POW_BTN
+#define FAN_BTN 8
 
 dht DHT;
 LiquidCrystal lcd(RS, EN, D4, D5, D6, D7);
 
 int temp, humid, maxTemp, minTemp;
-bool fanOn = false;
-bool powerOn = true;
+bool fanOn = false, fanSet = false, powerOn = true;
 long waitTime = 0;
 
 void setup() {
-  lcd.begin(16, 2);
   DHT.read11(DHT11);
   minTemp = maxTemp = DHT.temperature;
   
@@ -35,13 +38,26 @@ void setup() {
   pinMode(GREEN, OUTPUT);
   pinMode(BLUE, OUTPUT);
 
-  pinMode(POW_BTN, INPUT);
+  //pinMode(POW_BTN, INPUT);
   pinMode(FAN_BTN, INPUT);
   
+  lcd.begin(16, 2);
   Serial.begin(9600);
 }
 
 void loop() {  
+  /*if(digitalRead(POW_BTN)){
+    powerOn = !powerOn;
+    if(!powerOn) {
+      
+    }
+  }*/
+  if(digitalRead(FAN_BTN)){
+    Serial.println("fan btn pressed");
+    fanOn = !fanOn;
+    fanSet = true;
+  }
+  
   if(powerOn) {
     readTemp();
     displayData();
@@ -49,8 +65,9 @@ void loop() {
     setFan();
   }
   
-  delay(1000);
+  delay(100);
 }
+
 
 void readTemp() {
   DHT.read11(DHT11);
@@ -114,11 +131,10 @@ void changeColour(int r, int g, int b) {
 
 
 void setFan() {
-  //if(fanOn || 
-  if(temp > 25) {  
+  if((temp > 25 && !fanSet) || (fanOn && fanSet)) {  
     digitalWrite(FAN, HIGH);
   }
-  else {
+  if((temp <= 25 && !fanSet) || (!fanOn && fanSet)) {
     digitalWrite(FAN, LOW);
   }
 }
