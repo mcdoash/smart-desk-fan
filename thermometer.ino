@@ -1,19 +1,20 @@
 /*
   Sketch title
 
-  Displays the current date, time, temperature, and humidity on a 16x2 LCD. Also controls a fan based on current temperature and button input.
+  Displays the current date, time, temperature, and humidity on a 16x2 LCD. Keeps track of the day's average temperature and lowest/highest temperature. Also controls a fan based on current temperature, motion detection, and button input.
 
   The circuit:
   * 16x2 LCD connected to pins A0, A1, 5, 4, 3, 2 with a potentiometer controlling contrast
   * DS3231 real time clock connected to SCL and SDA
-  * DHT temperature and huminity sensor connected to pin 7
+  * DHT22 temperature and huminity sensor connected to pin 7
   * 5v fan connected to a transistor on pin 13
   * RGB LED connected to pins 11, 10, and 9
-  * Buttons connectd to pins 12 and 8
+  * HC-SR501 motion detector connected to pin 6
+  * Buttons connected to pins 12 and 8
 
   Created August 26, 2020
   By Ashley McDonald
-  Modified September 6, 2020
+  Modified September  , 2020
   By Ashley McDonald
 
   http://url/of/online/tutorial.cc
@@ -21,8 +22,9 @@
 
 #include <dht.h>
 #include <LiquidCrystal.h>
+#include <TM1637Display.h>
 #include <Wire.h>
-#include "RTClib.h"
+#include <RTClib.h>
 
 //LCD pins
 #define RS A0
@@ -32,7 +34,12 @@
 #define D6 3
 #define D7 2
 
-#define DHT11 7 //temperature & humidity sensor
+//TM1637 display module pins
+//#define CLK 2
+//#define DIO 3
+
+#define DHT22 7
+#define PIR 6
 #define FAN 13
 #define FAN_BTN 8
 
@@ -48,8 +55,9 @@ RTC_DS3231 rtc;
 int temp, humid, maxTemp, minTemp, avgTemp, numTemps = 0;
 int temps[96]; //get temp every 15 minutes (24 * 4 = 96)
 bool fanOn = false, fanSet = false; //fan's current state and whether it has been set manually
-DateTime now;
+DateTime now, fanSetTime, lastMotion;
 char dateStr[] = "DDD DD  hh:mmap"; //shortened day of the week, 2 digit day, 12 hour format hour:minute am/pm
+bool motion = false, active = true;
 
 //custom chars for LCD
 byte upArrow[] = {B00100, B01110, B10101, B00100, B00100, B00100, B00100, B00100};
@@ -58,18 +66,20 @@ byte downArrow[] = {B00100, B00100, B00100, B00100, B00100, B10101, B01110, B001
 
 void setup() {
   //inital read for min/max temp
-  DHT.read11(DHT11);
+  DHT.read22(DHT22);
   minTemp = maxTemp = avgTemp = DHT.temperature;
 
   //set pin modes
   pinMode(FAN, OUTPUT);
   digitalWrite(FAN, LOW);
-  
+
+  //set rgb led modes
   pinMode(RED, OUTPUT);
   pinMode(GREEN, OUTPUT);
   pinMode(BLUE, OUTPUT);
 
   pinMode(FAN_BTN, INPUT);
+  pinMode(PIR, INPUT);
 
   //start LCD and create custom characters
   lcd.begin(16, 2);
@@ -94,6 +104,7 @@ void setup() {
 
 void loop() {  
   displayTime();
+  motionDetection();
   setFan();
 
   //update temp every minute
@@ -114,7 +125,7 @@ void displayTime() {
 
 //Updates current temperature and humidity. Stores current temperature and updates average every 15 minutes. Resets values once a day
 void readTemp() {
-  DHT.read11(DHT11);
+  DHT.read22(DHT22);
   temp = DHT.temperature;
   humid = DHT.humidity;
 
@@ -138,7 +149,7 @@ void readTemp() {
     avgTemp /= numTemps;
   }
   
-  //reset stats every day
+  //reset stats at midnight
   if(now.hour() == 24 && now.minute() == 0) {
     minTemp = maxTemp = avgTemp = temp;
     memset(temps, 0, sizeof(temps)); //reset temp list
@@ -202,25 +213,60 @@ void changeColour(int r, int g, int b) {
   analogWrite(BLUE, b);
 }
 
-//Sets the fan based on current temperature and button input
+/*
+  Sets the fan based on current temperature, motion detection, and button input.
+  
+  Fan state conditions(in order of priority):
+    1. Off if there has been no motion detected in the last half hour
+    2. On/off toggled by button input, reset every two hours
+    3. On if tempurature is 25°C or higher
+*/
 void setFan() {
-  //reset fan set state every 4 hours
-  if(now.hour() % 4 == 0) {
+  //reset fan set state every 2 hours
+  if(minutesSince(fanSetTime) > 120) {
     fanSet = false;
   }
   //check for fan button input
   if(digitalRead(FAN_BTN)){
     fanOn = !fanOn; //flip fan status
     fanSet = true;
+    Serial.println("pressed");
+    fanSetTime = now; //set the last time fan was set to current time
   }
-  //if temp is greater than or equal to 25 degrees and has not been set manually, or has been set to on, turn the fan on
-  if((temp >= 25 && !fanSet) || (fanOn && fanSet)) {  
-    digitalWrite(FAN, HIGH);
-    fanOn = true;
-  }
-  //if temp is less than 25 degrees and has not been set manually, or has been set to off, turn the fan off
-  else if((temp < 25 && !fanSet) || (!fanOn && fanSet)) {
+  //if user is considered inactive, turn off the fan
+  if(!active) {
     digitalWrite(FAN, LOW);
-    fanOn = false;
   }
+  else {
+    //if temp is greater than or equal to 25 degrees and has not been set manually, or has been set to on, turn the fan on
+    if((temp >= 25 && !fanSet) || (fanOn && fanSet)) {  
+      digitalWrite(FAN, HIGH);
+      fanOn = true;
+    }
+    //if temp is less than 25 degrees and has not been set manually, or has been set to off, turn the fan off
+    else if((temp < 25 && !fanSet) || (!fanOn && fanSet)) {
+      digitalWrite(FAN, LOW);
+      fanOn = false;
+    }
+  }
+}
+
+
+//determine if user is currently active by checking for motion in the past half hour
+void motionDetection() {
+  motion = digitalRead(PIR);
+  if(motion) {
+    lastMotion = now;
+    active = true;
+  }
+  //set as inactive if no motion in the last half hour
+  else if(minutesSince(lastMotion) > 30){
+    active = false;
+  }
+}
+
+
+//Returns the number of minutes elapsed since a certain date
+int minutesSince(DateTime date) {
+  return (now.secondstime() - date.secondstime()) / 60;
 }
