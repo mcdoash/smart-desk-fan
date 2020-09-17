@@ -1,10 +1,11 @@
 /*
   Sketch title
 
-  Displays the current date, time, temperature, and humidity on a 16x2 LCD. Keeps track of the day's average temperature and lowest/highest temperature. Also controls a fan based on current temperature, motion detection, and button input.
+  Displays the current date, temperature, and humidity on a 16x2 LCD. Displays time on a 4 digit 7-segment display. Keeps track of the day's average temperature and lowest/highest temperature. Also controls a fan based on current temperature, motion detection, and button input.
 
   The circuit:
   * 16x2 LCD connected to pins A0, A1, 5, 4, 3, 2 with a potentiometer controlling contrast
+  * TM1637 4 digit 7-segment display module connected to A2 and A3
   * DS3231 real time clock connected to SCL and SDA
   * DHT22 temperature and huminity sensor connected to pin 7
   * 5v fan connected to a transistor on pin 13
@@ -35,56 +36,68 @@
 #define D7 2
 
 //TM1637 display module pins
-//#define CLK 2
-//#define DIO 3
-
-#define DHT22 7
-#define PIR 6
-#define FAN 13
-#define FAN_BTN 8
+#define CLK A2
+#define DIO A3
 
 //RGB LED pins
 #define RED 11
 #define GREEN 10
 #define BLUE 9
 
+#define DHT22 7
+#define PIR 6
+#define FAN 13
+#define LCD_POW
+
+#define FAN_BTN 8
+#define POW_BTN 12
+
 dht DHT;
 LiquidCrystal lcd(RS, EN, D4, D5, D6, D7);
 RTC_DS3231 rtc;
+TM1637Display timeDisplay(CLK, DIO);
 
 int temp, humid, maxTemp, minTemp, avgTemp, numTemps = 0;
 int temps[96]; //get temp every 15 minutes (24 * 4 = 96)
 bool fanOn = false, fanSet = false; //fan's current state and whether it has been set manually
-DateTime now, fanSetTime, lastMotion;
-char dateStr[] = "DDD DD  hh:mmap"; //shortened day of the week, 2 digit day, 12 hour format hour:minute am/pm
-bool motion = false, active = true;
+DateTime now;
+unsigned long fanSetTime, lastMotion, btnWait = 0;
+char dateStr[] = "DDD DD"; //shortened day of the week, shortened month name, 2-digit day, 4-digit year
+bool motion = false, active = true, powerOn = true;
 
 //custom chars for LCD
 byte upArrow[] = {B00100, B01110, B10101, B00100, B00100, B00100, B00100, B00100};
 byte downArrow[] = {B00100, B00100, B00100, B00100, B00100, B10101, B01110, B00100};
-
 
 void setup() {
   //inital read for min/max temp
   DHT.read22(DHT22);
   minTemp = maxTemp = avgTemp = DHT.temperature;
 
-  //set pin modes
+  //set fan pin modes
   pinMode(FAN, OUTPUT);
   digitalWrite(FAN, LOW);
+
+  //set lcd power pin modes
+  pinMode(LCD_POW, OUTPUT);
+  digitalWrite(LCD_POW, HIGH);
+
+  pinMode(FAN_BTN, INPUT);
+  pinMode(PIR, INPUT);
 
   //set rgb led modes
   pinMode(RED, OUTPUT);
   pinMode(GREEN, OUTPUT);
   pinMode(BLUE, OUTPUT);
 
-  pinMode(FAN_BTN, INPUT);
-  pinMode(PIR, INPUT);
-
   //start LCD and create custom characters
   lcd.begin(16, 2);
   lcd.createChar(1, upArrow);
   lcd.createChar(2, downArrow);
+
+  //format 4 digit 7 segment display
+  timeDisplay.setBrightness(1);
+  timeDisplay.clear();
 
   //start serial and rtc
   Serial.begin(9600);
@@ -103,32 +116,45 @@ void setup() {
 }
 
 void loop() {  
-  displayTime();
-  motionDetection();
-  setFan();
-
-  //update temp every minute
-  if(now.second() == 0){
-    readTemp();
-    displayData();
-    setLedColour();
+  if(powerOn) {
+    displayTime();
+    motionDetection();
+    setFan();
+  
+    //update temp every minute
+    if(now.second() == 0){
+      readTemp();
+      displayData();
+      setLedColour();
+    }
+  }
+  if(btnPressed(POW_BTN)) {
+    powerOn = !powerOn;
+    powerStateChange();
   }
   delay(100);
 }
 
-//Update time and displaya it on the first line of the LCD
+//Update time and display it on the 7-segment display
 void displayTime() {
   now = rtc.now();
-  lcd.setCursor(0, 0);
-  lcd.print(now.toString(dateStr));
+  
+  //display time on 7-segment display
+  int formatTime = (now.hour() * 100) + now.minute(); //format time into 4 digit number
+  if(now.hour() > 12) { //12-hour time
+    formatTime -= 1200;
+  }
+  timeDisplay.showNumberDecEx(formatTime, 0b11100000, false); //display time with middle colon and no leading zeros
 }
 
 //Updates current temperature and humidity. Stores current temperature and updates average every 15 minutes. Resets values once a day
 void readTemp() {
+  //read temperature and humidity
   DHT.read22(DHT22);
   temp = DHT.temperature;
   humid = DHT.humidity;
 
+  //check for min and max temp
   if(temp < minTemp) {
     minTemp = temp;
   }
@@ -157,9 +183,21 @@ void readTemp() {
   }
 }
 
-//Display temperature and humidity data on the second line of the LCD
+//Display date, temperature, and humidity data on the LCD
 void displayData() {
-  lcd.setCursor(0, 1);
+  //print date
+  lcd.setCursor(0, 0);
+  lcd.print(now.toString(dateStr));
+
+  //determine ordinal indicator
+  String orInd = "th"; //default
+  if(now.day() % 10 == 1 && now.day()!=11) orInd = "st";
+  else if(now.day() % 10 == 2 && now.day()!=12) orInd = "nd";
+  else if(now.day() % 10 == 3 && now.day()!=13) orInd = "rd";
+  lcd.print(orInd);
+
+  //print temperature
+  lcd.print("  ");
   lcd.print(temp);
   lcd.print((char)223); //degree symbol
   lcd.print("C");
@@ -167,14 +205,27 @@ void displayData() {
   
   //display an up arrow if current temperature is higher than average, down arrow if lower, and equal sign if equal
   if(temp > avgTemp) {
-    lcd.write(byte(1));
+    lcd.write(byte(1)); //up arrow
   }
-  else if (temp == avgTemp) {
-    lcd.print("=");
+  else if (temp < avgTemp) {
+    lcd.write(byte(2)); //down arrow
   }
   else {
-    lcd.write(byte(2));
+    lcd.print("=");
   }
+
+  //move to second line
+  lcd.setCursor(0, 1);
+
+  lcd.write(byte(2)); //down arrow
+  lcd.print(minTemp);
+  lcd.print(" ");
+  lcd.write(byte(1)); //up arrow
+  lcd.print(maxTemp);
+  lcd.print(" ");
+  lcd.print("=");
+  lcd.print(avgTemp);
+    
   //print humidity
   lcd.print("  ");
   lcd.print(humid);
@@ -213,6 +264,7 @@ void changeColour(int r, int g, int b) {
   analogWrite(BLUE, b);
 }
 
+
 /*
   Sets the fan based on current temperature, motion detection, and button input.
   
@@ -223,15 +275,15 @@ void changeColour(int r, int g, int b) {
 */
 void setFan() {
   //reset fan set state every 2 hours
-  if(minutesSince(fanSetTime) > 120) {
+  if(millis() - fanSetTime > (120 * 60000)) {
     fanSet = false;
   }
   //check for fan button input
-  if(digitalRead(FAN_BTN)){
+  if(btnPressed(FAN_BTN)){
     fanOn = !fanOn; //flip fan status
     fanSet = true;
     Serial.println("pressed");
-    fanSetTime = now; //set the last time fan was set to current time
+    fanSetTime = millis(); //set the last time fan was set to current time
   }
   //if user is considered inactive, turn off the fan
   if(!active) {
@@ -256,17 +308,36 @@ void setFan() {
 void motionDetection() {
   motion = digitalRead(PIR);
   if(motion) {
-    lastMotion = now;
+    lastMotion = millis();
     active = true;
   }
   //set as inactive if no motion in the last half hour
-  else if(minutesSince(lastMotion) > 30){
+  else if(millis() - lastMotion > (30 * 60000)){
     active = false;
   }
 }
 
 
-//Returns the number of minutes elapsed since a certain date
-int minutesSince(DateTime date) {
-  return (now.secondstime() - date.secondstime()) / 60;
+bool btnPressed(int pin) {
+  if(digitalRead(pin) && millis() - btnWait > 200) {
+    btnWait = millis();
+    return true;
+  }
+  return false;
+}
+
+
+void powerStateChange() {
+  //turn on displays
+  if(powerOn) {
+    timeDisplay.setBrightness(1);
+    digitalWrite(LCD_POW, HIGH);
+    digitalWrite(FAN, HIGH);
+  }
+  //turn off displays
+  else {
+    timeDisplay.setBrightness(0);
+    digitalWrite(LCD_POW, LOW);
+    digitalWrite(FAN, LOW);
+  }
 }
