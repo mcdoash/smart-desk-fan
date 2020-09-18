@@ -28,7 +28,7 @@
 #include <Wire.h>
 #include <RTClib.h>
 
-//LCD pins
+//LCD pins - 5 3 4
 #define RS A0
 #define EN A1
 #define D4 5
@@ -45,8 +45,8 @@
 #define GREEN 10
 #define BLUE 9
 
-#define DHT22 7 //temperature and humidity sensor
-#define PIR 6 //motion sensor
+#define DHT22 7
+#define PIR 6 
 
 //transistor pins
 #define FAN 13
