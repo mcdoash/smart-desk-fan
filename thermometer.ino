@@ -1,17 +1,17 @@
 /*
-  Desk Fan, Clock, and Thermometer
+  Smart Desk Fan, Clock, and Thermometer
 
   Displays the current date, temperature, and humidity on a 16x2 LCD. Displays time on a 4 digit 7-segment display. Keeps track of the day's average temperature and lowest/highest temperature. Controls a fan based on current temperature, motion detection, and button input. Display and fan power set on/off based on button input and motion detection.
 
   The circuit:
-  * 16x2 LCD connected to pins A0, A1, 5, 4, 3, 2 with a potentiometer controlling contrast and the backlight power connected to a transitor on pin 1
-  * TM1637 4 digit 7-segment display module connected to A2 and A3
-  * DS3231 real time clock connected to SCL and SDA
+  * 16x2 LCD connected to a 74HC595 shift register to pins 11(MOSI), 13(SCK), 10(latch) with a potentiometer controlling contrast and the backlight power controlled by a transitor on pin 2
+  * TM1637 4 digit 7-segment display module connected to A0 and A1
+  * DS3231 real time clock connected to A5(SCL) and A4(SDA)
   * DHT22 temperature and huminity sensor connected to pin 7
-  * 5v fan connected to a transistor on pin 13
-  * RGB LED connected to pins 11, 10, and 9
-  * HC-SR501 motion detector connected to pin 6
-  * Buttons connected to pins 12 and 8
+  * 5v fan connected to a transistor on pin A2
+  * RGB LED connected to pins 6, 5, and 3
+  * HC-SR501 motion detector connected to pin 9
+  * Buttons connected to pins 8 and 4
 
   Created August 26, 2020
   By Ashley McDonald
@@ -23,41 +23,37 @@
 
 //libraries 
 #include <dht.h>
-#include <LiquidCrystal.h>
+#include <ShiftedLCD.h>
+#include <SPI.h>
 #include <TM1637Display.h>
 #include <Wire.h>
 #include <RTClib.h>
 
-//LCD pins - 5 3 4
-#define RS A0
-#define EN A1
-#define D4 5
-#define D5 4
-#define D6 3
-#define D7 2
+//LCD pin, also connected to 11(MOSI) and 13(SCK) and uses 12(MISO)
+#define LATCH 10
 
 //TM1637 display module pins
-#define CLK A2
-#define DIO A3
+#define CLK A0
+#define DIO A1
 
 //RGB LED pins
-#define RED 11
-#define GREEN 10
-#define BLUE 9
+#define RED 6
+#define GREEN 5
+#define BLUE 3
 
 #define DHT22 7
-#define PIR 6 
+#define PIR 9
 
 //transistor pins
-#define FAN 13
-#define LCD_POW 1
+#define FAN A2
+#define LCD_POW 2
 
 //button pins
 #define FAN_BTN 8
-#define POW_BTN 12
+#define POW_BTN 4
 
 dht DHT;
-LiquidCrystal lcd(RS, EN, D4, D5, D6, D7);
+LiquidCrystal lcd(LATCH);
 RTC_DS3231 rtc;
 TM1637Display timeDisplay(CLK, DIO);
 
@@ -88,12 +84,18 @@ void setup() {
   //set fan pin modes
   pinMode(FAN, OUTPUT);
   digitalWrite(FAN, LOW);
+  pinMode(FAN_BTN, INPUT);
 
+  //start LCD and create custom characters
+  lcd.begin(16, 2);
+  lcd.createChar(1, upArrow);
+  lcd.createChar(2, downArrow);
+ 
   //set LCD power pin modes
   pinMode(LCD_POW, OUTPUT);
   digitalWrite(LCD_POW, HIGH);
+  pinMode(POW_BTN, INPUT_PULLUP);
 
-  pinMode(FAN_BTN, INPUT);
   pinMode(PIR, INPUT);
 
   //set RBG LED modes
@@ -101,20 +103,15 @@ void setup() {
   pinMode(GREEN, OUTPUT);
   pinMode(BLUE, OUTPUT);
 
-  //start LCD and create custom characters
-  lcd.begin(16, 2);
-  lcd.createChar(1, upArrow);
-  lcd.createChar(2, downArrow);
-
   //format 4 digit 7 segment display
   timeDisplay.setBrightness(1);
   timeDisplay.clear();
 
   //start clock
   rtc.begin();
-  //if(rtc.lostPower()) {
+  if(rtc.lostPower()) {
     rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
-  //}
+  }
 
   //initial display and LED
   displayTime();
@@ -122,6 +119,7 @@ void setup() {
   displayData();
   setLedColour();
 
+  Serial.begin(9600);
   delay(500);
 }
 
@@ -139,6 +137,14 @@ void loop() {
       readTemp();
       displayData();
       setLedColour();
+      Serial.print("fan: ");
+      Serial.println(fanOn);
+      Serial.print("fan set: ");
+      Serial.println(fanSet);
+      Serial.print(now.hour());
+      Serial.print(":");
+      Serial.println(now.minute());
+      Serial.println();
     }
   }
   
@@ -155,31 +161,32 @@ void powerBtnCheck() {
     powerSet = false;
   }
 
-  //check for power button input and deal with state change
-  if(btnPressed(POW_BTN)) {
-    powerOn = !powerOn; //flip power state
+  //power button state is off
+  if(!digitalRead(POW_BTN)) {
+    powerOn = false;
     powerSet = true;
     powerSetTime = millis(); //set the last time power was set to current time
-    powerStateChange();
-  }
-}
-
-
-/*
-  Deals with a change of power to on or off. Components effected include the fan, LCD, RGB LED, and 7-segment display.
-*/
-void powerStateChange() {
-  //turn on lcd, rest will be handled in other functions
-  if(powerOn) {
-    digitalWrite(LCD_POW, HIGH);
-  }
-  //turn off light, displays, and fan
-  else {
+    
+    //turn off light, displays, and fan
+    Serial.println("power off");
     timeDisplay.clear();
     digitalWrite(LCD_POW, LOW);
     changeColour(0, 0, 0);
     digitalWrite(FAN, LOW);
     fanSet = false; //reset manual fan control
+  }
+  //power just turned on
+  else if(!powerOn && digitalRead(POW_BTN)) {
+    powerOn = true;
+    powerSet = true;
+    powerSetTime = millis(); //set the last time power was set to current time
+    
+    //turn on lcd, rest will be handled in other functions
+    digitalWrite(LCD_POW, HIGH);
+    Serial.println("power on");
+    readTemp();
+    displayData();
+    setLedColour();
   }
 }
 
@@ -220,11 +227,13 @@ void readTemp() {
   if(now.minute() % 15 == 0) {
     temps[numTemps] = temp;
     numTemps++;
-    
+    Serial.println("temp list:");
     //update average
     avgTemp = 0;
     for(int i=0; i<numTemps; ++i) {
       avgTemp += temps[i];
+      Serial.print("  ");
+      Serial.println(temps[i]);
     }
     avgTemp /= numTemps;
   }
@@ -293,6 +302,13 @@ void displayData() {
   lcd.print("  ");
   lcd.print(humid);
   lcd.print("%");
+  
+  Serial.print("temp: ");
+  Serial.println(temp);
+  Serial.print("avg temp: ");
+  Serial.println(avgTemp);
+  Serial.print("humid: ");
+  Serial.println(humid);
 }
 
 
@@ -374,6 +390,7 @@ void setFan() {
 void motionDetection() {
   motion = digitalRead(PIR);
   if(motion) {
+    //Serial.println("motion");
     lastMotion = millis();
     //turn on if already off and not set by user
     if(!powerOn && !powerSet) {
@@ -383,6 +400,7 @@ void motionDetection() {
   }
   //turn power off if no motion in the last 30 minutes
   else if(millis() - lastMotion > (30 * 60000)){
+    Serial.println("motion stopped");
     powerOn = false;
     powerStateChange();
   }
@@ -397,6 +415,7 @@ void motionDetection() {
 bool btnPressed(int pin) {
   if(digitalRead(pin) && (millis() - btnWaitTime) > 500) {
     btnWaitTime = millis();
+    Serial.println("button pressed");
     return true;
   }
   return false;
