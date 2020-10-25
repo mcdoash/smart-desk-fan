@@ -139,14 +139,6 @@ void loop() {
       readTemp();
       displayData();
       setLedColour();
-      Serial.print("fan: ");
-      Serial.println(fanOn);
-      Serial.print("fan set: ");
-      Serial.println(fanSet);
-      Serial.print(now.hour());
-      Serial.print(":");
-      Serial.println(now.minute());
-      Serial.println();
     }
   }
   
@@ -189,14 +181,12 @@ void powerStateChange() {
   //turn on lcd, rest will be handled in other functions
   if(powerOn) {
     digitalWrite(LCD_POW, HIGH);
-    Serial.println("power on");
     readTemp();
     displayData();
     setLedColour();
   }
   //turn off light, displays, and fan
   else {
-    Serial.println("power off");
     timeDisplay.clear();
     digitalWrite(LCD_POW, LOW);
     changeColour(0, 0, 0);
@@ -242,13 +232,10 @@ void readTemp() {
   if(now.minute() % 15 == 0) {
     temps[numTemps] = temp;
     numTemps++;
-    Serial.println("temp list:");
     //update average
     avgTemp = 0;
     for(int i=0; i<numTemps; ++i) {
       avgTemp += temps[i];
-      Serial.print("  ");
-      Serial.println(temps[i]);
     }
     avgTemp /= numTemps;
   }
@@ -311,13 +298,6 @@ void displayData() {
   lcd.print("  ");
   lcd.print(humid);
   lcd.print("%");
-  
-  Serial.print("temp: ");
-  Serial.println(temp);
-  Serial.print("avg temp: ");
-  Serial.println(avgTemp);
-  Serial.print("humid: ");
-  Serial.println(humid);
 }
 
 
@@ -331,7 +311,7 @@ void setLedColour() {
   else if(temp <  10) changeColour(25,  255, 0  ); //yellow
   else if(temp <  20) changeColour(75,  255, 0  ); //light orange
   else if(temp <  30) changeColour(180, 200, 0  ); //dark orange
-  else if(temp >= 30) changeColour(255, 0,   0  )  //red
+  else if(temp >= 30) changeColour(255, 0,   0  ); //red
 }
 
 
@@ -386,7 +366,6 @@ void setFan() {
 void motionDetection() {
   motion = digitalRead(PIR);
   if(motion) {
-    Serial.println("motion");
     lastMotion = millis();
     //turn on if already off and not set by user
     if(!powerOn && !powerSet) {
@@ -396,12 +375,8 @@ void motionDetection() {
   }
   //turn power off if no motion in the last 30 minutes
   else if(millis() - lastMotion > (30 * 60000)){
-    Serial.println("motion stopped");
     powerOn = false;
     powerStateChange();
-  }
-  else {
-    Serial.println("no motion");
   }
 }
 
@@ -414,7 +389,6 @@ void motionDetection() {
 bool btnPressed(int pin) {
   if(digitalRead(pin) && (millis() - btnWaitTime) > 500) {
     btnWaitTime = millis();
-    Serial.println("button pressed");
     return true;
   }
   return false;
