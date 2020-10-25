@@ -7,11 +7,12 @@
   * 16x2 LCD connected to a 74HC595 shift register to pins 11(MOSI), 13(SCK), 10(latch) with a potentiometer controlling contrast and the backlight power controlled by a transitor on pin 2
   * TM1637 4 digit 7-segment display module connected to A0 and A1
   * DS3231 real time clock connected to A5(SCL) and A4(SDA)
-  * DHT22 temperature and huminity sensor connected to pin 7
+  * DHT11 temperature and huminity sensor connected to pin 7
   * 5v fan connected to a transistor on pin A2
   * RGB LED connected to pins 6, 5, and 3
   * HC-SR501 motion detector connected to pin 9
-  * Buttons connected to pins 8 and 4
+  * SPST switch connected to pin 4
+  * Momentary push button connected to pin 8
 
   Created August 26, 2020
   By Ashley McDonald
@@ -41,7 +42,7 @@
 #define GREEN 5
 #define BLUE 3
 
-#define DHT22 7
+#define DHT11 7
 #define PIR 9
 
 //transistor pins
@@ -61,7 +62,7 @@ TM1637Display timeDisplay(CLK, DIO);
 int temp, humid, maxTemp, minTemp, avgTemp, numTemps = 0;
 int temps[96]; //get temp every 15 minutes (24 * 4 = 96)
 
-bool powerSet = false, fanSet = false; //state of manual button set
+bool powerSet = false, lastPowerState, fanSet = false; //state of manual button set
 bool motion = false, powerOn = true, fanOn = false;
 
 //time variables
@@ -78,7 +79,7 @@ byte downArrow[] = {B00100, B00100, B00100, B00100, B00100, B10101, B01110, B001
 
 void setup() {
   //inital read to initialize temperature variables
-  DHT.read22(DHT22);
+  DHT.read11(DHT11);
   minTemp = maxTemp = avgTemp = DHT.temperature;
 
   //set fan pin modes
@@ -95,6 +96,7 @@ void setup() {
   pinMode(LCD_POW, OUTPUT);
   digitalWrite(LCD_POW, HIGH);
   pinMode(POW_BTN, INPUT_PULLUP);
+  lastPowerState = digitalRead(POW_BTN);
 
   pinMode(PIR, INPUT);
 
@@ -162,31 +164,44 @@ void powerBtnCheck() {
   }
 
   //power button state is off
-  if(!digitalRead(POW_BTN)) {
+  if(!digitalRead(POW_BTN) && lastPowerState) {
     powerOn = false;
     powerSet = true;
+    lastPowerState = false;
     powerSetTime = millis(); //set the last time power was set to current time
-    
-    //turn off light, displays, and fan
+    powerStateChange();
+  }
+  //power just turned on
+  else if(digitalRead(POW_BTN) && !lastPowerState) {
+    powerOn = true;
+    powerSet = true;
+    lastPowerState = true;
+    powerSetTime = millis(); //set the last time power was set to current time
+    powerStateChange();
+  }
+}
+
+
+/*
+  Deals with a change of power to on or off. Components effected include the fan, LCD, RGB LED, and 7-segment display.
+*/
+void powerStateChange() {
+  //turn on lcd, rest will be handled in other functions
+  if(powerOn) {
+    digitalWrite(LCD_POW, HIGH);
+    Serial.println("power on");
+    readTemp();
+    displayData();
+    setLedColour();
+  }
+  //turn off light, displays, and fan
+  else {
     Serial.println("power off");
     timeDisplay.clear();
     digitalWrite(LCD_POW, LOW);
     changeColour(0, 0, 0);
     digitalWrite(FAN, LOW);
     fanSet = false; //reset manual fan control
-  }
-  //power just turned on
-  else if(!powerOn && digitalRead(POW_BTN)) {
-    powerOn = true;
-    powerSet = true;
-    powerSetTime = millis(); //set the last time power was set to current time
-    
-    //turn on lcd, rest will be handled in other functions
-    digitalWrite(LCD_POW, HIGH);
-    Serial.println("power on");
-    readTemp();
-    displayData();
-    setLedColour();
   }
 }
 
@@ -211,7 +226,7 @@ void displayTime() {
 */
 void readTemp() {
   //read temperature and humidity
-  DHT.read22(DHT22);
+  DHT.read11(DHT11);
   temp = DHT.temperature;
   humid = DHT.humidity;
 
@@ -257,15 +272,9 @@ void displayData() {
 
   //determine and display ordinal indicator
   String orInd = "th"; //default
-  if(now.day() % 10 == 1 && now.day()!=11) {
-    orInd = "st";
-  }
-  else if(now.day() % 10 == 2 && now.day()!=12) {
-    orInd = "nd";
-  }
-  else if(now.day() % 10 == 3 && now.day()!=13) {
-    orInd = "rd";
-  }
+  if(now.day() % 10 == 1 && now.day()!=11) orInd = "st";
+  else if(now.day() % 10 == 2 && now.day()!=12) orInd = "nd";
+  else if(now.day() % 10 == 3 && now.day()!=13) orInd = "rd";
   lcd.print(orInd);
 
   //print temperature
@@ -316,28 +325,15 @@ void displayData() {
    Sets RGB LED colour based on current temperature. Colour ranges from blues for below zero to warm colours above zero.
  */
 void setLedColour() {
-  if(temp < -20) {
-    changeColour(204, 255, 255); //very light blue
-  }
-  else if(temp < -10) {
-    changeColour(75, 204, 255); //light blue
-  }
-  else if(temp < 0) {
-    changeColour(0, 0, 255); //dark blue
-  }
-  else if(temp < 10) {
-    changeColour(255, 220, 20); //yellow
-  }
-  else if(temp < 20) {
-    changeColour(255, 175, 0); //light orange
-  }
-  else if(temp < 30) {
-    changeColour(255, 70, 0); //dark orange
-  }
-  else if(temp >= 30) {
-    changeColour(255, 20, 0); //red
-  }
+  if     (temp < -20) changeColour(225, 225, 255); //very light blue
+  else if(temp < -10) changeColour(100, 100, 255); //light blue
+  else if(temp <   0) changeColour(0,   0,   255); //dark blue
+  else if(temp <  10) changeColour(25,  255, 0  ); //yellow
+  else if(temp <  20) changeColour(75,  255, 0  ); //light orange
+  else if(temp <  30) changeColour(180, 200, 0  ); //dark orange
+  else if(temp >= 30) changeColour(255, 0,   0  )  //red
 }
+
 
 /*
   Changes the colour of the RGB LED.
@@ -390,7 +386,7 @@ void setFan() {
 void motionDetection() {
   motion = digitalRead(PIR);
   if(motion) {
-    //Serial.println("motion");
+    Serial.println("motion");
     lastMotion = millis();
     //turn on if already off and not set by user
     if(!powerOn && !powerSet) {
@@ -403,6 +399,9 @@ void motionDetection() {
     Serial.println("motion stopped");
     powerOn = false;
     powerStateChange();
+  }
+  else {
+    Serial.println("no motion");
   }
 }
 
