@@ -1,7 +1,11 @@
 /*
   Smart Desk Fan, Clock, and Thermometer
 
-  Displays the current date, temperature, and humidity on a 16x2 LCD. Displays time on a 4 digit 7-segment display. Keeps track of the day's average temperature and lowest/highest temperature. Controls a fan based on current temperature, motion detection, and button input. Display and fan power set on/off based on button input and motion detection.
+  Displays the current date, temperature, and humidity on a 16x2 LCD. 
+  Displays time on a 4 digit 7-segment display. 
+  Keeps track of the day's average temperature and lowest/highest temperature. 
+  Controls a fan based on current temperature, motion detection, and button input. 
+  Display and fan power set on/off based on button input and motion detection.
 
   The circuit:
   * 16x2 LCD connected to a 74HC595 shift register to pins 11(MOSI), 13(SCK), 10(latch) with a potentiometer controlling contrast and the backlight power controlled by a transitor on pin 2
@@ -16,10 +20,8 @@
 
   Created August 26, 2020
   By Ashley McDonald
-  Modified September  , 2020
+  Modified October 9, 2021
   By Ashley McDonald
-
-  http://url/of/online/tutorial.cc
 */
 
 //libraries 
@@ -85,7 +87,7 @@ void setup() {
   //set fan pin modes
   pinMode(FAN, OUTPUT);
   digitalWrite(FAN, LOW);
-  pinMode(FAN_BTN, INPUT);
+  pinMode(FAN_BTN, INPUT_PULLUP);
 
   //start LCD and create custom characters
   lcd.begin(16, 2);
@@ -180,6 +182,7 @@ void powerBtnCheck() {
 void powerStateChange() {
   //turn on lcd, rest will be handled in other functions
   if(powerOn) {
+    lcd.display(); //turn display back on
     digitalWrite(LCD_POW, HIGH);
     readTemp();
     displayData();
@@ -188,6 +191,7 @@ void powerStateChange() {
   //turn off light, displays, and fan
   else {
     timeDisplay.clear();
+    lcd.noDisplay(); //blank display
     digitalWrite(LCD_POW, LOW);
     changeColour(0, 0, 0);
     digitalWrite(FAN, LOW);
@@ -206,6 +210,9 @@ void displayTime() {
   int formatTime = (now.hour() * 100) + now.minute(); //format time into 4 digit number
   if(now.hour() > 12) { //12-hour time
     formatTime -= 1200;
+  }
+  else if(now.hour() == 0) { //fix midnight issue
+    formatTime += 1200;
   }
   timeDisplay.showNumberDecEx(formatTime, 0b11100000, false); //display time with middle colon and no leading zeros
 }
@@ -259,7 +266,7 @@ void displayData() {
 
   //determine and display ordinal indicator
   String orInd = "th"; //default
-  if(now.day() % 10 == 1 && now.day()!=11) orInd = "st";
+  if     (now.day() % 10 == 1 && now.day()!=11) orInd = "st";
   else if(now.day() % 10 == 2 && now.day()!=12) orInd = "nd";
   else if(now.day() % 10 == 3 && now.day()!=13) orInd = "rd";
   lcd.print(orInd);
@@ -308,8 +315,10 @@ void setLedColour() {
   if     (temp < -20) changeColour(225, 225, 255); //very light blue
   else if(temp < -10) changeColour(100, 100, 255); //light blue
   else if(temp <   0) changeColour(0,   0,   255); //dark blue
-  else if(temp <  10) changeColour(25,  255, 0  ); //yellow
-  else if(temp <  20) changeColour(75,  255, 0  ); //light orange
+  else if(temp <  10) changeColour(0,   255, 0  ); //green
+  else if(temp <  15) changeColour(125, 255, 0  ); //yellow-green
+  else if(temp <  20) changeColour(25,  255, 0  ); //yellow
+  else if(temp <  25) changeColour(75,  255, 0  ); //light orange
   else if(temp <  30) changeColour(180, 200, 0  ); //dark orange
   else if(temp >= 30) changeColour(255, 0,   0  ); //red
 }
@@ -374,9 +383,10 @@ void motionDetection() {
     }
   }
   //turn power off if no motion in the last 30 minutes
-  else if(millis() - lastMotion > (30 * 60000)){
+  else if(millis() - lastMotion > (30 * 60000) && powerOn){ 
     powerOn = false;
     powerStateChange();
+    delay(4000); //so that lcd turning off doesn't trigger motion
   }
 }
 
@@ -387,8 +397,9 @@ void motionDetection() {
   @return        boolean value if button has been pressed
 */
 bool btnPressed(int pin) {
-  if(digitalRead(pin) && (millis() - btnWaitTime) > 500) {
+  if(!digitalRead(pin) && (millis() - btnWaitTime) > 500) {
     btnWaitTime = millis();
+    Serial.println("press");
     return true;
   }
   return false;
